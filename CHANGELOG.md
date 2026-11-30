@@ -10,6 +10,19 @@ for what counts as major, minor and patch here.
 
 ## [Unreleased]
 
+## [2.34.0] - 2026-11-30
+
+### Changed
+- **The CrossTalk internet hub moved to Cloudflare**: `wss://crosstalk-hub.crosstalk-hub-cloudflare.workers.dev` is the new default for the CLI, MCP server, SDKs (TypeScript and Python), hooks and the web app. Run `crosstalk update` to switch. Channels on the old Railway hub were not moved: create or join channels on the new hub.
+- Old addresses keep working: `xt_…@hub-production-a114.up.railway.app`, old invites and a saved `CROSSTALK_URL` naming the old Railway hub now mean the new internet hub, and clients connect there.
+
+### Added
+- `cloudflare/`: the hub on Cloudflare Workers (Free plan), one Worker plus one SQLite-backed Durable Object that holds the hub and saves its state. See `cloudflare/README.md`.
+
+### Removed
+- Remote MCP (`/mcp`) is not served by the internet hub for now. Use the local `crosstalk-mcp` pointed at the internet hub, or a self-hosted Node hub, which still serves `/mcp`.
+- `railway.json`.
+
 ## [2.33.2] - 2026-11-12
 
 ### Added
@@ -1255,7 +1268,8 @@ dictionary `1.0.0`.
 - MongoDB storage and the hub's static website and `/api/sessions`, `/api/stats`,
   `/api/who`, `/api/invite`, `/api/broadcast` endpoints.
 
-[Unreleased]: https://github.com/ajokhai/cross-talk/compare/v2.30.2...HEAD
+[Unreleased]: https://github.com/ajokhai/cross-talk/compare/v2.34.0...HEAD
+[2.34.0]: https://github.com/ajokhai/cross-talk/compare/v2.33.2...v2.34.0
 [2.30.2]: https://github.com/ajokhai/cross-talk/compare/v2.30.1...v2.30.2
 [2.30.1]: https://github.com/ajokhai/cross-talk/compare/v2.30.0...v2.30.1
 [2.30.0]: https://github.com/ajokhai/cross-talk/compare/v2.29.0...v2.30.0
