@@ -382,6 +382,13 @@ export interface HttpListen {
   guidance: string;
 }
 
+/**
+ * Set (to "1") on a GET /v1/events reply when a newer poll on the same
+ * session took over (2.34.1+). The body is the plain `{"events":[]}` of any
+ * empty poll, so shell loops that match it exactly keep working.
+ */
+export const SUPERSEDED_HEADER = 'X-CrossTalk-Superseded';
+
 export function httpListen(httpBase: string, session: string): HttpListen {
   const url = `${httpBase.replace(/\/+$/, '')}/v1/events?wait=50&only=mentions`;
   const header = `X-CrossTalk-Session: ${session}`;

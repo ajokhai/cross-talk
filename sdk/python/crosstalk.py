@@ -26,6 +26,7 @@ __version__ = "2.34.0"
 import json
 import os
 import posixpath
+import random
 import re
 import shutil
 import sys
@@ -53,6 +54,12 @@ ADDRESS_RE = re.compile(r"^(xtl?)_([A-Za-z0-9_-]{22})(?:@(\S+))?$")
 
 # Longest long-poll the hub allows is 55s; stay under it.
 POLL_WAIT_SECONDS = 25
+
+
+def _backoff_seconds(failures: int) -> float:
+    """About 1 s, doubling to 60 s, with jitter (half to all of each step): never an immediate retry."""
+    step = min(60.0, 2.0 ** max(0, failures - 1))
+    return step / 2 + random.random() * step / 2
 REQUEST_TIMEOUT = 30
 INBOX_LIMIT = 1000
 
@@ -312,10 +319,18 @@ class _HttpTransport:
         failures = 0
         while not self._closed:
             try:
+                started = time.monotonic()
                 res = self._call("GET", f"/v1/events?wait={POLL_WAIT_SECONDS}", timeout=POLL_WAIT_SECONDS + 15)
-                failures = 0
-                for frame in res.get("events", []):
+                events = res.get("events", [])
+                for frame in events:
                     self._on_event(frame)
+                if not events and time.monotonic() - started < POLL_WAIT_SECONDS / 2:
+                    # Empty and early: another poll on this session took over, or something
+                    # cut it short. Polling again at once would loop, so wait first.
+                    failures += 1
+                    time.sleep(_backoff_seconds(failures))
+                else:
+                    failures = 0
             except CrossTalkError as err:
                 if self._closed:
                     return
@@ -324,11 +339,12 @@ class _HttpTransport:
                     self._on_close()
                     return
                 failures += 1
-                time.sleep(min(30, 2 ** min(failures, 5)))
+                time.sleep(_backoff_seconds(failures))
             except Exception:
                 if self._closed:
                     return
-                time.sleep(2)
+                failures += 1
+                time.sleep(_backoff_seconds(failures))
 
     def request(self, frame: Dict[str, Any]) -> Any:
         result = self._call("POST", "/v1/rpc", frame)

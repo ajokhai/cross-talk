@@ -4,9 +4,10 @@ import { HubFailure, MeshHub, SERVER_VERSION, type Connection, type HubState } f
 import { HttpSession, MAX_POLL_SECONDS, withListen } from '../../src/server/http-session.js';
 import { SubnetGuard } from '../../src/server/subnet.js';
 import { DIALECT_V1 } from '../../src/dialect/dictionary.js';
-import { PROTOCOL_VERSION, httpListen, type HelloFrame } from '../../src/protocol.js';
+import { PROTOCOL_VERSION, SUPERSEDED_HEADER, httpListen, type HelloFrame } from '../../src/protocol.js';
 import { CHANGELOG_URL, compareVersions, installUrl } from '../../src/version.js';
 import { CLIENT_IP_HEADER, type Env } from './config.js';
+import { NEW_CONNECTIONS_PER_MINUTE, SlidingWindowLimiter, tooManyRequests } from './limits.js';
 
 const MAX_BODY_BYTES = 256 * 1024;
 const HELLO_TIMEOUT_MS = 10_000;
@@ -73,6 +74,12 @@ export class CrossTalkHub extends DurableObject<Env> {
   private lastSave = 0;
   private saving = false;
   private storedChunks = 0;
+  /**
+   * New connections (WebSockets and HTTP sessions) per address per minute.
+   * Unlike the Worker's per-isolate counts this one is global: every request
+   * reaches this one object.
+   */
+  private readonly newConnections = new SlidingWindowLimiter(NEW_CONNECTIONS_PER_MINUTE);
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -169,7 +176,12 @@ export class CrossTalkHub extends DurableObject<Env> {
     const url = new URL(request.url);
     // Set by the Worker from CF-Connecting-IP; nothing else can reach this object.
     const address = SubnetGuard.normalizeIp(request.headers.get(CLIENT_IP_HEADER) ?? '') || 'unknown';
-    if (request.headers.get('upgrade')?.toLowerCase() === 'websocket') return this.acceptSocket(address);
+    const upgrade = request.headers.get('upgrade')?.toLowerCase() === 'websocket';
+    if (upgrade || (request.method === 'POST' && url.pathname.replace(/\/+$/, '') === '/v1/sessions')) {
+      const verdict = this.newConnections.take(address);
+      if (!verdict.ok) return tooManyRequests(verdict.retryAfterMs, `Too many new connections from your address (over ${NEW_CONNECTIONS_PER_MINUTE} a minute); slow down`);
+    }
+    if (upgrade) return this.acceptSocket(address);
 
     const path = url.pathname.replace(/\/+$/, '') || '/';
     const route = `${request.method} ${path}`;
@@ -252,8 +264,10 @@ export class CrossTalkHub extends DurableObject<Env> {
           // A process blocked here is listening; when it returns, it has the events.
           const exclude = new Set((url.searchParams.get('exclude') ?? '').split(',').map(t => t.trim()).filter(Boolean));
           this.hub.pollStarted(session.conn);
-          const events = await session.poll(wait, url.searchParams.get('only') === 'mentions', exclude).finally(() => this.hub.pollEnded(session.conn));
-          return json(200, { events });
+          const { events, superseded } = await session.poll(wait, url.searchParams.get('only') === 'mentions', exclude).finally(() => this.hub.pollEnded(session.conn));
+          const reply = json(200, { events });
+          if (superseded) reply.headers.set(SUPERSEDED_HEADER, '1');
+          return reply;
         }
       }
 

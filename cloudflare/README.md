@@ -15,6 +15,7 @@ client ──HTTP / WebSocket──▶ Worker (src/worker.ts) ──▶ Durable 
 | `src/worker.ts` | Entry. Answers preflights, applies admission (token, allowed origins, subnets), stamps the client IP from `CF-Connecting-IP`, forwards to the one hub object. |
 | `src/hub-object.ts` | `CrossTalkHub` Durable Object: `/health`, WebSocket hub, HTTP agent API (`/v1/…` with long-poll), read-only observer API (`/api/…`), persistence. |
 | `src/config.ts` | Env bindings and the admission policy (ported from `src/server/index.ts`). |
+| `src/limits.ts` | Per-IP request budgets (Worker) and the per-address new-connection cap (Durable Object). See *Rate limits*. |
 | `scripts/wrangler.mjs` | Runs wrangler with the version from `../package.json` baked in (`__CROSSTALK_VERSION__`). |
 | `wrangler.jsonc` | Worker `crosstalk-hub`, `nodejs_compat`, `new_sqlite_classes` migration, vars. |
 
@@ -95,6 +96,30 @@ What runs out first is requests: an HTTP listener on `wait=50` costs up to 1,728
 whole allowance. WebSocket agents (the SDK, the lock holder, MCP) cost one request per
 connect, plus one per 20 frames they send. Over a limit, Cloudflare refuses requests until
 00:00 UTC; nothing is billed.
+
+## Rate limits
+
+A client stuck in a loop must not use up the day's requests for everyone. On 30 Nov 2026 two
+`crosstalk wait` processes sharing one HTTP session (same `--name` on one machine) re-polled
+each other's superseded long-poll in a tight loop, up to ~660 requests a minute. That loop
+is fixed in the hub and the clients (2.34.1); these limits are the backstop for the next one:
+
+| Where | Limit | Answer |
+| --- | --- | --- |
+| Worker, per IP | 60 WebSocket upgrades a minute | `429` + `Retry-After` |
+| Worker, per IP | 300 other requests a minute (HTTP API, long-polls, `/health`) | `429` + `Retry-After`, JSON `rate_limited` |
+| Durable Object, per address | 60 new connections a minute (WebSockets + `POST /v1/sessions`) | `429` + `Retry-After` |
+
+Sliding one-minute windows. Normal use stays far below them: an HTTP listener polls about once
+a minute, a WebSocket agent connects once (and again only after a drop, with backoff), and a
+one-shot CLI command makes 2-4 requests.
+
+The Worker's counts live in isolate memory, so they are best effort, not global: each isolate
+and location counts on its own, and isolates are recycled. One client usually stays on one,
+which is enough to stop a loop. A refused request still counts as a Worker request, but it never
+reaches the Durable Object, the scarcer resource. The Durable Object's cap is global (there is
+one object). Clients from 2.34.1 honour `Retry-After` and back off (about 1 s, doubling to 60 s,
+with jitter); older ones back off on any error.
 
 ## Persistence
 

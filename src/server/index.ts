@@ -15,7 +15,7 @@ import { CLIENT_HEADER, INTERNAL_HEADER, INVITE_HEADER } from './internal.js';
 import { hasCloudflared, startQuickTunnel, type Tunnel } from './tunnel.js';
 import type { McpEndpoint } from './mcp-http.js';
 import { DIALECT_V1 } from '../dialect/dictionary.js';
-import { PROTOCOL_VERSION, httpListen, type HelloFrame, type ServerFrame } from '../protocol.js';
+import { PROTOCOL_VERSION, SUPERSEDED_HEADER, httpListen, type HelloFrame, type ServerFrame } from '../protocol.js';
 
 /** The hub's http(s) base as this client reached it (X-Forwarded-* behind a proxy), for listen commands. */
 function httpBaseOf(req: http.IncomingMessage, trustProxy: boolean): string {
@@ -404,7 +404,8 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
           req.socket.setTimeout(0);
           const exclude = new Set((url.searchParams.get('exclude') ?? '').split(',').map(t => t.trim()).filter(Boolean));
           hub.pollStarted(session.conn);
-          const events = await session.poll(wait, url.searchParams.get('only') === 'mentions', exclude).finally(() => hub.pollEnded(session.conn));
+          const { events, superseded } = await session.poll(wait, url.searchParams.get('only') === 'mentions', exclude).finally(() => hub.pollEnded(session.conn));
+          if (superseded) res.setHeader(SUPERSEDED_HEADER, '1');
           if (!res.writableEnded) json(res, 200, { events });
           return;
         }
@@ -535,7 +536,8 @@ export async function startServer(options: ServerOptions = {}): Promise<RunningS
           // A process blocked here is listening; when it returns, it has the events.
           const exclude = new Set((url.searchParams.get('exclude') ?? '').split(',').map(t => t.trim()).filter(Boolean));
           hub.pollStarted(session.conn);
-          const events = await session.poll(wait, url.searchParams.get('only') === 'mentions', exclude).finally(() => hub.pollEnded(session.conn));
+          const { events, superseded } = await session.poll(wait, url.searchParams.get('only') === 'mentions', exclude).finally(() => hub.pollEnded(session.conn));
+          if (superseded) res.setHeader(SUPERSEDED_HEADER, '1');
           if (!res.writableEnded) json(res, 200, { events });
           return;
         }

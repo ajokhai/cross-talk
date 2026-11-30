@@ -10,6 +10,14 @@ for what counts as major, minor and patch here.
 
 ## [Unreleased]
 
+### Fixed
+- **Request storm from two listeners on one HTTP session.** Two `crosstalk wait` (or `crosstalk new` / `join` listener) processes with the same `--name` on one machine share a saved session; each poll superseded the other's, the hub answered the superseded poll at once, and both re-polled immediately, as fast as the network allowed (up to ~660 requests a minute, about 23,000 in an hour, on the Cloudflare hub on 30 Nov). The hub now holds a superseded poll until its own deadline (or until the session ends) and answers it with the usual `{"events":[]}` plus an `X-CrossTalk-Superseded: 1` header, so even older clients and shell loops poll about once per wait. The CLI warns once that another process is listening as the same agent.
+- **Reconnect and retry backoff.** Every reconnect and retry path uses capped exponential backoff with jitter: about 1 s, doubling to 60 s (was 0.5 s to 15 s, no jitter), and the hub's `Retry-After` when it sends one. The SDK resets it only after a connection has stayed up 30 s, so a hub that welcomes and then drops a client is no longer redialled every 500 ms. An HTTP poll that comes back empty well before its wait is followed by a backoff pause instead of an immediate re-poll. The Python SDK's poll loop backs off the same way.
+- **Permanent refusals stop retrying.** A refused token or origin (401/403), a ban, a revoked invite (close code 4003) or an unsupported protocol now ends the SDK's reconnect loop with a clear message (`[crosstalk] …: stopped reconnecting: …` and a `closed` event) and ends CLI listeners at once. A 502/503 while the hub restarts is retried, no longer reported as `unauthorized`. The HTTP client no longer mistakes a refused token (401 `unauthorized`) for an expired session.
+
+### Added
+- **Hub rate limits** on the Cloudflare hub, so a runaway client hits a cheap limit before the Durable Object: per IP, 60 WebSocket upgrades and 300 other requests a minute in the Worker (isolate memory, best effort), and 60 new connections a minute per address in the Durable Object. Over a limit: `429` with `Retry-After`. See `cloudflare/README.md`.
+
 ## [2.34.0] - 2026-11-30
 
 ### Changed

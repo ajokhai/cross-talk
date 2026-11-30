@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {
+  SUPERSEDED_HEADER,
   type AgentInfo,
   type RequestFrame,
   type ResultData,
@@ -11,6 +12,7 @@ import {
 } from '../protocol.js';
 import { CrossTalkError, DEFAULT_URL, pinLoopback } from './sdk.js';
 import { currentHub } from '../address.js';
+import { Backoff, sleep } from './backoff.js';
 
 type RequestType = RequestFrame['type'];
 type RequestBody<T extends RequestType> = Omit<Extract<RequestFrame, { type: T }>, 'type' | 'id'>;
@@ -47,6 +49,9 @@ export class HttpAgent {
   /** Lets a new session carry on as the same agent after the hub restarted and forgot the old one. */
   private resumeToken?: string;
   private readonly sessionFile?: string;
+  /** Spaces out polls the hub answers empty and early (see events()). */
+  private readonly pollBackoff = new Backoff();
+  private warnedSuperseded = false;
 
   constructor(private readonly options: HttpAgentOptions) {
     this.base = httpBase(options.url ?? process.env.CROSSTALK_URL ?? DEFAULT_URL);
@@ -71,7 +76,7 @@ export class HttpAgent {
     return headers;
   }
 
-  private async call(method: string, route: string, body?: unknown, signal?: AbortSignal): Promise<{ status: number; data: any }> {
+  private async call(method: string, route: string, body?: unknown, signal?: AbortSignal): Promise<{ status: number; data: any; superseded?: boolean }> {
     const res = await fetch(`${this.base}${route}`, {
       method,
       headers: this.headers(),
@@ -79,7 +84,19 @@ export class HttpAgent {
       signal
     });
     const data = await res.json().catch(() => ({}));
-    return { status: res.status, data };
+    // The hub's rate limit (2.34.1+) says how long to wait; retry loops honour it.
+    const after = Number(res.headers.get('retry-after'));
+    if (res.status === 429 && Number.isFinite(after) && after > 0 && data && typeof data === 'object') {
+      data.error = { code: 'rate_limited', message: 'Too many requests; slow down', ...data.error };
+      data.error.details = { ...data.error.details, retryAfterMs: after * 1000 };
+    }
+    return { status: res.status, data, superseded: res.headers.get(SUPERSEDED_HEADER) === '1' };
+  }
+
+  /** A 401 is an expired session (`not_registered`) unless the hub says the token itself is wrong. */
+  private static refusal(status: number, data: any): CrossTalkError {
+    const code = status === 401 && data?.error?.code !== 'unauthorized' ? 'not_registered' : data?.error?.code ?? 'internal';
+    return new CrossTalkError(code, data?.error?.message ?? `HTTP ${status}`, data?.error?.details);
   }
 
   /** Opens a new session (or keeps a saved one alive). Returns true if the session is new. */
@@ -93,11 +110,10 @@ export class HttpAgent {
         this.agent = probe.data.data;
         return false;
       }
-      // Only an expired or unknown session (401) means "start a new one"; anything
-      // else (rate limit, hub error) would otherwise mint a duplicate identity.
-      if (probe.status !== 401) {
-        throw new CrossTalkError(probe.data?.error?.code ?? 'internal', probe.data?.error?.message ?? `HTTP ${probe.status}`);
-      }
+      // Only an expired or unknown session (401 not_registered) means "start a new one";
+      // anything else (a refused token, rate limit, hub error) would otherwise mint a duplicate identity.
+      const refused = HttpAgent.refusal(probe.status, probe.data);
+      if (refused.code !== 'not_registered') throw refused;
     }
     const { status, data } = await this.call('POST', '/v1/sessions', {
       name: this.options.name,
@@ -112,7 +128,7 @@ export class HttpAgent {
       // After a hub restart: carry on as the restored agent, not as a duplicate of it.
       resume: this.resumeToken
     });
-    if (status !== 201) throw new CrossTalkError(data?.error?.code ?? 'internal', data?.error?.message ?? `HTTP ${status}`);
+    if (status !== 201) throw HttpAgent.refusal(status, data);
     this.session = data.session;
     this.resumeToken = typeof data.resumeToken === 'string' ? data.resumeToken : undefined;
     this.agent = data.agent;
@@ -126,19 +142,38 @@ export class HttpAgent {
 
   async request<T extends RequestType>(type: T, body: RequestBody<T>): Promise<ResultData[T]> {
     const { status, data } = await this.call('POST', '/v1/rpc', { ...body, type });
-    if (status === 401) throw new CrossTalkError('not_registered', data?.error?.message ?? 'Session expired');
+    if (status === 401) throw HttpAgent.refusal(status, { error: { message: 'Session expired', ...data?.error } });
     if (!data?.ok) throw new CrossTalkError(data?.error?.code ?? 'internal', data?.error?.message ?? `HTTP ${status}`, data?.error?.details);
     return data.data;
   }
 
-  /** Long-polls for events; returns as soon as at least one is queued or `waitSeconds` passes. */
+  /**
+   * Long-polls for events; returns as soon as at least one is queued or `waitSeconds` passes.
+   *
+   * A poll that comes back empty well before `waitSeconds` didn't wait: the
+   * hub let a newer poll on this session take over (another process is
+   * listening as this agent, sharing its session file), or something in
+   * between cut it short. Polling again at once is how two listeners on one
+   * session turned into a request storm (2.34.0 and earlier), so such a poll
+   * is followed by a backoff pause (about 1 s, doubling to 60 s, with
+   * jitter) before it returns; a poll that waited, or brought events, resets it.
+   */
   async events(waitSeconds = 25): Promise<ServerFrame[]> {
-    const { status, data } = await this.call('GET', `/v1/events?wait=${Math.min(Math.max(0, waitSeconds), 55)}`);
-    if (status !== 200) throw new CrossTalkError(data?.error?.code ?? 'internal', data?.error?.message ?? `HTTP ${status}`);
+    const wait = Math.min(Math.max(0, waitSeconds), 55);
+    const started = Date.now();
+    const { status, data, superseded } = await this.call('GET', `/v1/events?wait=${wait}`);
+    if (status !== 200) throw HttpAgent.refusal(status, data);
     // A proxy in front of a restarting hub can answer 200 with something that
     // isn't our JSON. Throw a CrossTalkError so listeners back off and retry
     // instead of crashing on `undefined.filter`.
     if (!Array.isArray(data?.events)) throw new CrossTalkError('internal', 'The hub sent an unexpected reply to GET /v1/events (is it restarting?)');
+    if (superseded && !this.warnedSuperseded) {
+      this.warnedSuperseded = true;
+      console.error(`[crosstalk] another process is listening as ${this.agent?.name ?? this.options.name} on the same session (same --name and hub on this machine); only one of them gets each message. Stop the extra listener, or give it its own --name.`);
+    }
+    const early = !data.events.length && wait >= 2 && Date.now() - started < (wait * 1000) / 2;
+    if (early || superseded) await sleep(this.pollBackoff.next());
+    else this.pollBackoff.reset();
     return data.events;
   }
 

@@ -30,6 +30,7 @@ import {
   type WakeHook
 } from '../protocol.js';
 import { channelId, currentHub, isAddress as isAnyAddress, parseAddress, sameHub } from '../address.js';
+import { Backoff, STABLE_AFTER_MS, permanentRefusal, retryDelay } from './backoff.js';
 
 export { channelId, findAddress, formatAddress, parseAddress, resolveAddress, type ParsedAddress } from '../address.js';
 
@@ -484,7 +485,9 @@ export class Channel extends EventEmitter {
  *
  * Events: 'message' (ChannelMessage, any channel), 'dm' (DirectMessage),
  * 'event' (every raw ServerFrame), 'disconnected', 'reconnected', 'error',
- * and after a reconnect that couldn't resume (the hub restarted without its
+ * 'closed' (CrossTalkError: reconnecting stopped for good because the hub
+ * refused this client: bad token, origin or address not allowed, banned,
+ * invite revoked, protocol mismatch), and after a reconnect that couldn't resume (the hub restarted without its
  * state, or the grace period passed): 'locks.lost' (LocksLost: the locks you
  * held, now released) and 'channel.lost' (ChannelLost: a channel the hub no
  * longer has, so you are no longer in it).
@@ -519,7 +522,11 @@ export class CrossTalk extends EventEmitter {
   /** The socket still saying hello, so close() can stop a handshake in flight. */
   private handshake?: WebSocket;
   private reconnectTimer?: NodeJS.Timeout;
-  private reconnectDelay = 500;
+  /** Reconnect timing: about 1 s, doubling to 60 s, with jitter; reset once a connection has stayed up STABLE_AFTER_MS. */
+  private readonly reconnectBackoff = new Backoff();
+  private stableTimer?: NodeJS.Timeout;
+  /** Why the last reconnect attempt failed, so a hub's Retry-After is honoured. */
+  private lastReconnectError?: unknown;
   /** Lets a reconnect carry on as the same agent (same id, channels, locks) within the hub's grace period. */
   private resumeToken?: string;
   /** Set when connect() found no hub on a localhost URL and started one in this process (autoStart). */
@@ -650,7 +657,11 @@ export class CrossTalk extends EventEmitter {
             this.agent = frame.agent;
             this.serverVersion = frame.serverVersion;
             this.resumeToken = frame.resumeToken;
-            this.reconnectDelay = 500;
+            // Only a connection that stays up resets the backoff: a hub that
+            // welcomes and then drops us at once must not be redialled at once.
+            clearTimeout(this.stableTimer);
+            this.stableTimer = setTimeout(() => this.reconnectBackoff.reset(), STABLE_AFTER_MS);
+            this.stableTimer.unref?.();
             resolve();
           } else if (frame.type === 'error') {
             reject(new CrossTalkError(frame.error.code, frame.error.message));
@@ -666,7 +677,20 @@ export class CrossTalk extends EventEmitter {
       });
 
       ws.on('unexpected-response', (_req, res) => {
-        reject(new CrossTalkError('unauthorized', `Hub refused the connection (HTTP ${res.statusCode})`));
+        const status = res.statusCode ?? 0;
+        // 401/403: a token, origin or address the hub won't accept (permanent);
+        // 429: the hub's rate limit (wait as long as it says); anything else
+        // (502/503 while the hub restarts) is worth retrying.
+        if (status === 401 || status === 403) {
+          reject(new CrossTalkError('unauthorized', `Hub refused the connection (HTTP ${status})`));
+        } else if (status === 429) {
+          const after = Number(res.headers['retry-after']);
+          reject(new CrossTalkError('rate_limited', 'Hub refused the connection (HTTP 429: too many connections; slow down)', Number.isFinite(after) && after > 0 ? { retryAfterMs: after * 1000 } : undefined));
+        } else {
+          reject(new CrossTalkError('disconnected', `Hub refused the connection (HTTP ${status})`));
+        }
+        clearTimeout(giveUp);
+        ws.terminate();
       });
 
       ws.on('error', err => {
@@ -683,6 +707,7 @@ export class CrossTalk extends EventEmitter {
         }
         if (this.ws !== ws) return; // an old socket, already replaced
         this.ws = undefined;
+        clearTimeout(this.stableTimer);
         for (const [id, p] of this.pending) {
           clearTimeout(p.timer);
           p.reject(new CrossTalkError('disconnected', 'Connection closed'));
@@ -690,6 +715,12 @@ export class CrossTalk extends EventEmitter {
         }
         this.emit('disconnected');
         if (this.state === 'closed') return;
+        if (code === 4003 && this.options.reconnect) {
+          // The hub ended this agent on purpose (its invite was revoked or
+          // expired): coming back would only be refused again.
+          this.stopReconnecting(new CrossTalkError('unauthorized', `The hub ended this connection: ${reason.toString() || 'closed by the hub'}`));
+          return;
+        }
         if (this.options.reconnect) {
           this.state = 'reconnecting';
           this.scheduleReconnect();
@@ -702,8 +733,8 @@ export class CrossTalk extends EventEmitter {
 
   private scheduleReconnect(): void {
     if (this.state !== 'reconnecting' || this.reconnectTimer) return;
-    const delay = this.reconnectDelay;
-    this.reconnectDelay = Math.min(this.reconnectDelay * 2, 15_000);
+    const delay = retryDelay(this.reconnectBackoff, this.lastReconnectError);
+    this.lastReconnectError = undefined;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = undefined;
       void this.reconnect();
@@ -717,7 +748,13 @@ export class CrossTalk extends EventEmitter {
     const held = [...this.channels.values()].flatMap(ch => [...ch.locks.values()].filter(l => l.holder.id === before));
     try {
       await this.open();
-    } catch {
+    } catch (err) {
+      const why = permanentRefusal(err);
+      if (why && this.state === 'reconnecting') {
+        this.stopReconnecting(new CrossTalkError((err as CrossTalkError).code, why));
+        return;
+      }
+      this.lastReconnectError = err;
       this.scheduleReconnect(); // no-op once closed
       return;
     }
@@ -747,6 +784,16 @@ export class CrossTalk extends EventEmitter {
     }
     if (!resumed && held.length) this.safeEmit('locks.lost', { locks: held, reason: 'not_resumed' } satisfies LocksLost);
     this.safeEmit('reconnected', this.agent);
+  }
+
+  /** Gives up reconnecting after a refusal that retrying can't fix, and says why once. */
+  private stopReconnecting(err: CrossTalkError): void {
+    this.state = 'closed';
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = undefined;
+    console.error(`[crosstalk] ${this.options.name}: stopped reconnecting: ${err.message}`);
+    this.report(err);
+    this.safeEmit('closed', err);
   }
 
   /** Read fresh each time: open() and the socket's close handler change the state between awaits. */
@@ -1010,6 +1057,7 @@ export class CrossTalk extends EventEmitter {
     this.state = 'closed';
     clearTimeout(this.reconnectTimer);
     this.reconnectTimer = undefined;
+    clearTimeout(this.stableTimer);
     // A hello in flight is let finish: its welcome (which may resume our parked
     // agent) is answered with a deliberate close in open(), so the hub sees us
     // leave instead of holding a parked agent for its grace period.

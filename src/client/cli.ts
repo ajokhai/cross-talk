@@ -28,6 +28,7 @@ import { sendReview } from './review.js';
 import { addSecret, listSecrets, openSealed, ownSealKey, readHidden, receiveSealedDm, removeSecret, runWithSecrets, sealIdentity, sealSecret, SEALED_DM } from './secrets.js';
 import { agentCheckIn } from '../server/telemetry.js';
 import { answerReviewPrompt, cliReviewPrompt, countUseAndCheck } from './review-prompt.js';
+import { Backoff, permanentRefusal, retryDelay, sleep } from './backoff.js';
 import { installUrl, VERSION, cachedLatest, compareVersions, latestRelease, newest, updateNotice } from '../version.js';
 
 /**
@@ -178,6 +179,7 @@ function fail(err: unknown): never {
   const e = err as any;
   const msg = e?.code === 'ECONNREFUSED'
     ? `No hub at ${defaultUrl()}. Start one with \`crosstalk serve\`.`
+    : e?.code === 'unauthorized' || e?.code === 'bad_request' ? permanentRefusal(err) ?? e.message
     : e?.message ?? String(err);
   console.error(red(`✖ ${msg}`));
   process.exit(1);
@@ -602,8 +604,10 @@ async function listenUntilNeeded(agent: HttpAgent, channel: string, opts: { json
   let pending = (await agent.events(0)).filter(wanted);
   console.log(green(`✔ Listening as ${agent.agent!.name}`) + dim(' — this command now waits and exits when you are @mentioned or DMed. Run it as a background command; start it again after each wake.'));
   let failures = 0;
+  const backoff = new Backoff();
   // listening ──session expired──▶ rejoining ──back in the channel──▶ listening
-  // Any failure backs off and retries; more than 8 in a row ends the listener.
+  // Any failure backs off (about 1 s, doubling to 60 s, with jitter) and retries;
+  // more than 8 in a row, or a refusal retrying can't fix, ends the listener.
   let rejoining = false;
   for (;;) {
     if (pending.length) {
@@ -628,12 +632,13 @@ async function listenUntilNeeded(agent: HttpAgent, channel: string, opts: { json
       if (!company && raw.some(f => f.type === 'member.joined' && f.agent.id !== me())) company = true;
       pending = raw.filter(wanted);
       failures = 0;
+      backoff.reset();
     } catch (err) {
-      // Banned from the channel: retrying won't help.
-      if (err instanceof CrossTalkError && err.code === 'forbidden') throw err;
+      // Banned from the channel, a refused token, an unsupported protocol: retrying won't help.
+      if (permanentRefusal(err)) throw err;
       if (++failures > 8) throw err;
       if (err instanceof CrossTalkError && err.code === 'not_registered') rejoining = true;
-      await new Promise(r => setTimeout(r, Math.min(500 * 2 ** failures, 15_000)));
+      await sleep(retryDelay(backoff, err));
       pending = [];
     }
   }
@@ -1831,6 +1836,7 @@ program
         }
       }
       let failures = 0;
+      const backoff = new Backoff();
       // listening ──session expired──▶ rejoining ──back in the channel──▶ listening
       let rejoining = false;
       while (Date.now() < deadline) {
@@ -1844,13 +1850,15 @@ program
           }
           events = await agent.events(Math.min(remaining, 55));
           failures = 0;
+          backoff.reset();
         } catch (err) {
-          // A long wait outlives network blips and hub restarts: retry, and
+          // A long wait outlives network blips and hub restarts: retry with backoff
+          // (about 1 s, doubling to 60 s, with jitter, or the hub's Retry-After), and
           // re-register and rejoin if the hub forgot the session.
-          if (err instanceof CrossTalkError && err.code === 'forbidden') throw err; // banned
+          if (permanentRefusal(err)) throw err; // banned, refused token, unsupported protocol
           if (++failures > 8) throw err;
           if (err instanceof CrossTalkError && err.code === 'not_registered') rejoining = true;
-          await new Promise(r => setTimeout(r, Math.min(500 * 2 ** failures, 15_000)));
+          await sleep(Math.min(retryDelay(backoff, err), Math.max(0, deadline - Date.now())));
           continue;
         }
         const hits = events.filter(wanted);
