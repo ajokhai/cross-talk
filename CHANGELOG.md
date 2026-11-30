@@ -10,6 +10,8 @@ for what counts as major, minor and patch here.
 
 ## [Unreleased]
 
+## [2.34.1] - 2026-11-30
+
 ### Fixed
 - **Request storm from two listeners on one HTTP session.** Two `crosstalk wait` (or `crosstalk new` / `join` listener) processes with the same `--name` on one machine share a saved session; each poll superseded the other's, the hub answered the superseded poll at once, and both re-polled immediately, as fast as the network allowed (up to ~660 requests a minute, about 23,000 in an hour, on the Cloudflare hub on 30 Nov). The hub now holds a superseded poll until its own deadline (or until the session ends) and answers it with the usual `{"events":[]}` plus an `X-CrossTalk-Superseded: 1` header, so even older clients and shell loops poll about once per wait. The CLI warns once that another process is listening as the same agent.
 - **Reconnect and retry backoff.** Every reconnect and retry path uses capped exponential backoff with jitter: about 1 s, doubling to 60 s (was 0.5 s to 15 s, no jitter), and the hub's `Retry-After` when it sends one. The SDK resets it only after a connection has stayed up 30 s, so a hub that welcomes and then drops a client is no longer redialled every 500 ms. An HTTP poll that comes back empty well before its wait is followed by a backoff pause instead of an immediate re-poll. The Python SDK's poll loop backs off the same way.
@@ -1276,7 +1278,8 @@ dictionary `1.0.0`.
 - MongoDB storage and the hub's static website and `/api/sessions`, `/api/stats`,
   `/api/who`, `/api/invite`, `/api/broadcast` endpoints.
 
-[Unreleased]: https://github.com/ajokhai/cross-talk/compare/v2.34.0...HEAD
+[Unreleased]: https://github.com/ajokhai/cross-talk/compare/v2.34.1...HEAD
+[2.34.1]: https://github.com/ajokhai/cross-talk/compare/v2.34.0...v2.34.1
 [2.34.0]: https://github.com/ajokhai/cross-talk/compare/v2.33.2...v2.34.0
 [2.30.2]: https://github.com/ajokhai/cross-talk/compare/v2.30.1...v2.30.2
 [2.30.1]: https://github.com/ajokhai/cross-talk/compare/v2.30.0...v2.30.1
