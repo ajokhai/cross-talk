@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LOCAL_HUB, ONLINE_HUB, channelId, findAddress, formatAddress, isAddress, parseAddress, resolveAddress, sameHub } from '../src/address.js';
+import { LOCAL_HUB, ONLINE_HUB, channelId, currentHub, findAddress, formatAddress, isAddress, parseAddress, resolveAddress, sameHub } from '../src/address.js';
+import { httpBase } from '../src/client/http.js';
 import { DEFAULT_URL, LOCAL_URL } from '../src/client/sdk.js';
 import { MeshHub } from '../src/server/hub.js';
 import { PROTOCOL_VERSION, type ChannelSnapshot } from '../src/protocol.js';
@@ -23,9 +24,27 @@ test('three forms: xt_ (online, or the hub you are set up for), xtl_ (this compu
   assert.deepEqual(parseAddress(`${xt}@ws://hub.example.com`), { channel: xt, hub: 'ws://hub.example.com', kind: 'custom' });
   assert.deepEqual(parseAddress(`${xt}@https://hub.example.com/`), { channel: xt, hub: 'wss://hub.example.com', kind: 'custom' });
   // Naming a well-known hub explicitly reads as that hub.
-  assert.deepEqual(parseAddress(`${xt}@hub-production-a114.up.railway.app`), { channel: xt, hub: ONLINE_HUB, kind: 'online' });
+  assert.deepEqual(parseAddress(`${xt}@crosstalk-hub.crosstalk-hub-cloudflare.workers.dev`), { channel: xt, hub: ONLINE_HUB, kind: 'online' });
   assert.deepEqual(parseAddress(`${xt}@localhost:4488`), { channel: xt, hub: LOCAL_HUB, kind: 'local' });
   assert.deepEqual(parseAddress(`${xt}@127.0.0.1:4488`), { channel: xt, hub: LOCAL_HUB, kind: 'local' });
+});
+
+test("the internet hub's earlier (Railway) host still means the internet hub", () => {
+  const old = 'hub-production-a114.up.railway.app';
+  assert.equal(ONLINE_HUB, 'wss://crosstalk-hub.crosstalk-hub-cloudflare.workers.dev');
+  for (const form of [old, `wss://${old}`, `https://${old}/`, `WSS://${old.toUpperCase()}`]) {
+    assert.deepEqual(parseAddress(`${xt}@${form}`), { channel: xt, hub: ONLINE_HUB, kind: 'online' }, form);
+    assert.ok(sameHub(form, ONLINE_HUB), form);
+    assert.equal(currentHub(form), ONLINE_HUB, form);
+    assert.equal(formatAddress(xt, form), xt, form);
+  }
+  assert.deepEqual(findAddress(`Join my CrossTalk channel ${xt}@${old}. New to CrossTalk?`), { channel: xt, hub: ONLINE_HUB, kind: 'online' });
+  assert.equal(resolveAddress(`${xt}@${old}`, LOCAL_HUB)?.hub, ONLINE_HUB);
+  assert.equal(httpBase(`wss://${old}`), 'https://crosstalk-hub.crosstalk-hub-cloudflare.workers.dev');
+  // Only the bare host is an alias: a path on it, or another Railway app, is some other hub.
+  assert.equal(parseAddress(`${xt}@${old}/other`)?.kind, 'custom');
+  assert.equal(parseAddress(`${xt}@someone-else.up.railway.app`)?.kind, 'custom');
+  for (const hub of ['wss://hub.example.com', 'ws://localhost:4488', 'not a url']) assert.equal(currentHub(hub), hub);
 });
 
 test('not addresses', () => {

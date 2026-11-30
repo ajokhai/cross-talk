@@ -14,7 +14,7 @@ const cockpit = new Function(`${block}\nreturn { inviteText, findAddress, format
 };
 
 const address = 'xt_G0f-mX9b0ntbMNUA5az41g';
-const hubs = ['wss://hub-production-a114.up.railway.app', 'wss://hub.example.com/', 'ws://localhost:4488', 'ws://127.0.0.1:4488', 'ws://[::1]:4488', 'ws://192.168.1.5:4488', 'ws://127.0.0.1:65474', 'wss://hub.example.com:8443/ct', 'ws://hub.example.com', 'https://door.example.test'];
+const hubs = ['wss://crosstalk-hub.crosstalk-hub-cloudflare.workers.dev', 'wss://hub-production-a114.up.railway.app', 'https://hub-production-a114.up.railway.app/', 'wss://hub.example.com/', 'ws://localhost:4488', 'ws://127.0.0.1:4488', 'ws://[::1]:4488', 'ws://192.168.1.5:4488', 'ws://127.0.0.1:65474', 'wss://hub.example.com:8443/ct', 'ws://hub.example.com', 'https://door.example.test'];
 
 test("the cockpit's Copy button gives exactly the CLI's invite", () => {
   assert.ok(block, 'invite:start / invite:end markers are in website/cockpit.js');
@@ -26,7 +26,8 @@ test('the cockpit reads and writes addresses exactly like src/address.ts', () =>
   const pasted = [
     address, `xtl_${address.slice(3)}`, `${address}@hub.example.com`, `${address}@10.0.0.5:4488.`, `${address}@ws://box.lan:9000/x`,
     `Join my CrossTalk channel ${address}@hub.example.com. New to CrossTalk?`, `https://cross-talk-roan.vercel.app/cockpit#${address}`,
-    `Join my CrossTalk channel.\nChannel: ${address}\nHub: wss://hub.example.com`, 'nothing here', `xtl_${address.slice(3)}@hub.example.com`
+    `Join my CrossTalk channel.\nChannel: ${address}\nHub: wss://hub.example.com`, 'nothing here', `xtl_${address.slice(3)}@hub.example.com`,
+    `${address}@hub-production-a114.up.railway.app`, `Join my CrossTalk channel ${address}@wss://hub-production-a114.up.railway.app. New?`, `${address}@crosstalk-hub.crosstalk-hub-cloudflare.workers.dev`
   ];
   for (const text of pasted) {
     const mine = findAddress(text);

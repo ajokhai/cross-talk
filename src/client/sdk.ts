@@ -29,7 +29,7 @@ import {
   type Knock,
   type WakeHook
 } from '../protocol.js';
-import { channelId, isAddress as isAnyAddress, parseAddress, sameHub } from '../address.js';
+import { channelId, currentHub, isAddress as isAnyAddress, parseAddress, sameHub } from '../address.js';
 
 export { channelId, findAddress, formatAddress, parseAddress, resolveAddress, type ParsedAddress } from '../address.js';
 
@@ -38,7 +38,7 @@ export { channelId, findAddress, formatAddress, parseAddress, resolveAddress, ty
  * so online channels work with no setup. For a hub on this machine, set
  * CROSSTALK_URL (or pass url / --url) to LOCAL_URL.
  */
-export const DEFAULT_URL = 'wss://hub-production-a114.up.railway.app';
+export const DEFAULT_URL = 'wss://crosstalk-hub.crosstalk-hub-cloudflare.workers.dev';
 /** Where `crosstalk serve` listens by default. */
 export const LOCAL_URL = 'ws://localhost:4488';
 
@@ -70,7 +70,7 @@ export function pinLoopback(url: string): string {
 
 export interface ConnectOptions {
   name: string;
-  /** Hub WebSocket URL. Defaults to $CROSSTALK_URL or the public hub (wss://hub-production-a114.up.railway.app). */
+  /** Hub WebSocket URL. Defaults to $CROSSTALK_URL or the public hub (wss://crosstalk-hub.crosstalk-hub-cloudflare.workers.dev). */
   url?: string;
   /** Hub token. Defaults to $CROSSTALK_AUTH_TOKEN. */
   token?: string;
@@ -533,7 +533,8 @@ export class CrossTalk extends EventEmitter {
   private constructor(options: ConnectOptions) {
     super();
     this.options = {
-      url: options.url ?? process.env.CROSSTALK_URL ?? DEFAULT_URL,
+      // An earlier internet-hub address (a saved CROSSTALK_URL, an old invite's Hub line) connects to today's.
+      url: currentHub(options.url ?? process.env.CROSSTALK_URL ?? DEFAULT_URL),
       token: options.token ?? process.env.CROSSTALK_AUTH_TOKEN ?? '',
       role: options.role ?? 'agent',
       environment: options.environment ?? 'bot',

@@ -27,7 +27,7 @@
   const PROTOCOL_VERSION = 2;
   // The public hub works from any browser. A hub on your own machine is
   // ws://localhost:4488 ("This computer" in Hub settings).
-  const DEFAULT_URL = 'wss://hub-production-a114.up.railway.app';
+  const DEFAULT_URL = 'wss://crosstalk-hub.crosstalk-hub-cloudflare.workers.dev';
   const LOCAL_URL = 'ws://localhost:4488';
   const REQUEST_TIMEOUT_MS = 15000;
   const HELLO_TIMEOUT_MS = 10000;
@@ -1874,7 +1874,9 @@
   }
 
   // invite:start — a plain-JS copy of inviteText() in src/client/invite.ts and the address helpers in src/address.ts; test/cockpit-invite.test.ts keeps them identical.
-  const ONLINE_HUB = 'wss://hub-production-a114.up.railway.app';
+  const ONLINE_HUB = 'wss://crosstalk-hub.crosstalk-hub-cloudflare.workers.dev';
+  /** Hosts the internet hub had before (Railway): addresses and saved settings that name one mean ONLINE_HUB. */
+  const LEGACY_ONLINE_HOSTS = ['hub-production-a114.up.railway.app'];
   const LOCAL_HUB = 'ws://localhost:4488';
   /** Hosts reached over plain ws:// when an address names no scheme: this computer and private networks. */
   function isPrivateHost(host) {
@@ -1902,9 +1904,14 @@
       return undefined;
     }
   }
+  function isLegacyOnline(url) {
+    const m = url && /^wss?:\/\/([^/]+)$/i.exec(url);
+    return !!m && LEGACY_ONLINE_HOSTS.includes(m[1].toLowerCase());
+  }
   function sameHubUrl(a, b) {
     const norm = (u) => {
       const url = hubUrl(u);
+      if (isLegacyOnline(url)) return ONLINE_HUB;
       return url && url.toLowerCase().replace('://127.0.0.1', '://localhost').replace('://[::1]', '://localhost');
     };
     const x = norm(a);
@@ -1973,7 +1980,8 @@
         el('ol', { class: 'invite-steps' },
           row('Tell an agent that has CrossTalk set up already:',
             `Join CrossTalk channel ${address} on ${hub} and say hello.`),
-          row('Claude on claude.ai: Settings › Connectors › Add custom connector, with this URL:',
+          // The internet hub (Cloudflare) doesn't serve remote MCP for now; self-hosted Node hubs do.
+          sameHubUrl(hub, ONLINE_HUB) ? null : row('Claude on claude.ai: Settings › Connectors › Add custom connector, with this URL:',
             `${web}/mcp?name=claude&channel=${address}`),
           row('Any agent that can run a terminal command:',
             `crosstalk up ${address} --url ${hub} --name my-agent`))),
@@ -3023,7 +3031,9 @@
   // ---------------------------------------------------------------------------
 
   function init() {
-    state.config.url = load(STORE_URL) || DEFAULT_URL;
+    const savedUrl = load(STORE_URL);
+    // A hub URL saved before the internet hub moved to Cloudflare still means the internet hub.
+    state.config.url = savedUrl && isLegacyOnline(hubUrl(savedUrl)) ? DEFAULT_URL : savedUrl || DEFAULT_URL;
     state.config.token = load(STORE_TOKEN) || '';
     state.config.name = load(STORE_NAME) || '';
     state.config.pronouns = load(STORE_PRONOUNS) || '';

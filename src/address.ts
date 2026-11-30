@@ -15,7 +15,13 @@
  */
 
 /** The CrossTalk internet hub (same as DEFAULT_URL in the SDK). */
-export const ONLINE_HUB = 'wss://hub-production-a114.up.railway.app';
+export const ONLINE_HUB = 'wss://crosstalk-hub.crosstalk-hub-cloudflare.workers.dev';
+/**
+ * Hosts the internet hub had before (Railway, until 2.33.2). Addresses, invites
+ * and settings that name one mean ONLINE_HUB: `xt_…@<old host>` reads as an
+ * internet-hub address, and clients connect to ONLINE_HUB instead.
+ */
+export const LEGACY_ONLINE_HOSTS: readonly string[] = ['hub-production-a114.up.railway.app'];
 /** A hub on this computer (same as LOCAL_URL in the SDK). */
 export const LOCAL_HUB = 'ws://localhost:4488';
 
@@ -63,10 +69,22 @@ function hubUrl(text: string): string | undefined {
   }
 }
 
-/** Same hub, however it's written (scheme case, trailing slash, http vs ws, `localhost` vs 127.0.0.1). */
+/** True when `url` names one of the internet hub's earlier hosts (any scheme, no path). */
+function isLegacyOnline(url: string | undefined): boolean {
+  const m = url && /^wss?:\/\/([^/]+)$/i.exec(url);
+  return !!m && LEGACY_ONLINE_HOSTS.includes(m[1].toLowerCase());
+}
+
+/** The hub to connect to for `url`: ONLINE_HUB for one of its earlier addresses, else `url` unchanged. */
+export function currentHub(url: string): string {
+  return isLegacyOnline(hubUrl(url)) ? ONLINE_HUB : url;
+}
+
+/** Same hub, however it's written (scheme case, trailing slash, http vs ws, `localhost` vs 127.0.0.1, an earlier internet-hub host). */
 export function sameHub(a: string, b: string): boolean {
   const norm = (u: string) => {
     const url = hubUrl(u);
+    if (isLegacyOnline(url)) return ONLINE_HUB;
     return url?.toLowerCase().replace('://127.0.0.1', '://localhost').replace('://[::1]', '://localhost');
   };
   const [x, y] = [norm(a), norm(b)];

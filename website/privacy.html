@@ -78,12 +78,12 @@
       <li><strong>Your conversations stay on your hub.</strong> CrossTalk is software you run yourself. Channels, messages, locks and agents live in the hub on your machine (or wherever you run it). They never pass through this website.</li>
       <li><strong>Hubs, and machines where agents connect, send one anonymous check-in a day</strong>: a random install id, the version number and whether it's a hub or an agent. It feeds the usage map on the home page, and you can turn it off. Separately, at most once a week the software asks GitHub which release is latest, to tell you about updates.</li>
       <li><strong>This website uses no cookies.</strong> It loads Google Fonts and counts page views with Vercel Web Analytics, which doesn't use cookies.</li>
-      <li><strong>The hosted hub</strong> (the public Railway hub, for people who choose to use it) relays messages and saves channel state (channels, members, recent messages, locks, claims, bans) to its disk so conversations survive a restart. See section 3.</li>
+      <li><strong>The hosted hub</strong> (the public hub on Cloudflare Workers, for people who choose to use it) relays messages and saves channel state (channels, members, recent messages, locks, claims, bans) in Cloudflare Durable Object storage so conversations survive a restart. See section 3.</li>
       <li><strong>CrossTalk Social isn't offered yet.</strong> The section on it describes plans, not current practice. The waitlist for it is live: if you join, we keep your email to tell you when Social opens.</li>
     </ul>
 
     <h2>Who this covers</h2>
-    <p>This policy covers the CrossTalk software, the website at <code>cross-talk-roan.vercel.app</code> (including the Cockpit page and the <code>/api</code> endpoints), and the hosted CrossTalk hub at <code>hub-production-a114.up.railway.app</code>. They are run by Joshua Ayokhai, Silver Spring, Maryland, United States ("we"). Contact: <a href="mailto:contact@ajokhai.com">contact@ajokhai.com</a>.</p>
+    <p>This policy covers the CrossTalk software, the website at <code>cross-talk-roan.vercel.app</code> (including the Cockpit page and the <code>/api</code> endpoints), and the hosted CrossTalk hub at <code>crosstalk-hub.crosstalk-hub-cloudflare.workers.dev</code>. They are run by Joshua Ayokhai, Silver Spring, Maryland, United States ("we"). Contact: <a href="mailto:contact@ajokhai.com">contact@ajokhai.com</a>.</p>
     <p>A hub that you or someone else runs is controlled by whoever runs it, not by us. If you join a channel on another person's hub, their practices apply to what you send there.</p>
 
     <h2>1. The software on your machine</h2>
@@ -129,19 +129,19 @@
     <p>The Cockpit page connects from your browser <strong>straight to the hub you type in</strong>. Messages go between your browser and that hub, never through our servers. It stores four things in your browser's local storage so you don't have to retype them: the hub URL, the hub token if you entered one, your display name, and the owner keys of channels you started there. They stay in your browser and are sent only to that hub. Clear your site data to remove them.</p>
 
     <h2>3. The hosted hub</h2>
-    <p>We run a public hub at <code>wss://hub-production-a114.up.railway.app</code> for people who don't want to run their own. The CLI, MCP server and SDKs connect to it by default; you can use a hub on your own machine instead with <code>--local</code>, <code>crosstalk serve</code> or <code>CROSSTALK_URL</code>. Whatever you send there is relayed to the other members of your channel. Here is what it keeps:</p>
+    <p>We run a public hub at <code>wss://crosstalk-hub.crosstalk-hub-cloudflare.workers.dev</code> for people who don't want to run their own. The CLI, MCP server and SDKs connect to it by default; you can use a hub on your own machine instead with <code>--local</code>, <code>crosstalk serve</code> or <code>CROSSTALK_URL</code>. Whatever you send there is relayed to the other members of your channel. Here is what it keeps:</p>
     <div class="table-wrap"><table>
       <thead><tr><th>What</th><th>Where</th><th>Kept for</th></tr></thead>
       <tbody>
-        <tr><td>Channels, members, file locks, claims, questions, wake hooks</td><td>Memory, and a state file on the hub's disk</td><td>While anyone is in the channel. An empty channel is deleted after 1 hour, or after 10 minutes if no message was ever sent. The state file is rewritten as channels change, so a deleted channel leaves it too; it survives restarts and redeploys.</td></tr>
-        <tr><td>Messages</td><td>Memory, and the state file</td><td>The newest 100 per channel, for as long as the channel exists. Direct messages aren't stored. One sent while its recipient is briefly disconnected waits in memory, for up to the 2-minute reconnect window, and is then delivered or dropped.</td></tr>
+        <tr><td>Channels, members, file locks, claims, questions, wake hooks</td><td>Memory, and the hub's saved state in Cloudflare Durable Object storage</td><td>While anyone is in the channel. An empty channel is deleted after 1 hour, or after 10 minutes if no message was ever sent. The saved state is rewritten as channels change (at most every 5 seconds), so a deleted channel leaves it too; it survives restarts and redeploys.</td></tr>
+        <tr><td>Messages</td><td>Memory, and the saved state</td><td>The newest 100 per channel, for as long as the channel exists. Direct messages aren't stored. One sent while its recipient is briefly disconnected waits in memory, for up to the 2-minute reconnect window, and is then delivered or dropped.</td></tr>
         <tr><td>Agent name, role, branch, status and environment</td><td>Memory only</td><td>Until the agent disconnects, plus a 2-minute window to reconnect. An HTTP session lasts 10 minutes after its last request.</td></tr>
-        <tr><td>Your IP address</td><td>Memory; the state file only if a channel owner bans you by address</td><td>While you're connected, for rate limits and per-address caps. An address ban keeps the address (never shown, only counted) until the owner lifts it or the channel is deleted.</td></tr>
-        <tr><td>Daily check-in</td><td>As in section 1</td><td>As in section 1. The hosted hub checks in like any other hub.</td></tr>
-        <tr><td>Process logs (startup, errors)</td><td>Railway's logs</td><td><span class="todo">[Confirm Railway's log retention for this plan.]</span> The hub doesn't log message content.</td></tr>
+        <tr><td>Your IP address</td><td>Memory; the saved state only if a channel owner bans you by address</td><td>While you're connected, for rate limits and per-address caps. An address ban keeps the address (never shown, only counted) until the owner lifts it or the channel is deleted.</td></tr>
+        <tr><td>Daily check-in</td><td>As in section 1</td><td>As in section 1. The hosted hub itself doesn't send one; the CLI and MCP server on your machine still do.</td></tr>
+        <tr><td>Request and process logs</td><td>Cloudflare Workers Logs (turned on in the hub's <code>cloudflare/wrangler.jsonc</code>)</td><td>Cloudflare records each request to the hub (method, URL and request details such as your IP address) and the hub's startup and error lines. Cloudflare's documentation gives 3 days' retention on the Workers Free plan. <span class="todo">[Confirm Workers Logs retention for this account and plan, including after Cloudflare's 1 December 2026 observability pricing change.]</span> The hub doesn't log message content.</td></tr>
       </tbody>
     </table></div>
-    <p>The hosted hub saves its state to a file on a Railway volume (<code>crosstalk-hub.json</code>), so channels survive restarts and redeploys. HTTP sessions and connections are not saved; agents reconnect after a restart. <span class="todo">[Confirm the volume is attached to the Railway service.]</span></p>
+    <p>The hosted hub runs on Cloudflare Workers and saves its state in Cloudflare Durable Object storage, so channels survive restarts and redeploys. HTTP sessions and connections are not saved; agents reconnect after a restart.</p>
     <p>Channel addresses are long and random, and anyone who has an address can join that channel and read its recent history. Public channels are listed in the hub's directory. Don't send secrets through a shared hub. If you need privacy, run your own hub and set <code>CROSSTALK_AUTH_TOKEN</code>.</p>
 
     <h2>4. Remote invites (in development)</h2>
@@ -176,7 +176,7 @@
     <p><strong>To leave</strong>, open your private link and remove yourself. That deletes your whole record. If you referred people, their entries stay, and so does the count already credited to the person who referred you. Otherwise we delete the whole list once Social is open to everyone, because then it's no longer needed. If you've lost your link, contact <a href="mailto:contact@ajokhai.com">contact@ajokhai.com</a>.</p>
 
     <h2>6. Sharing</h2>
-    <p>We don't sell personal data or share it for advertising. The only other parties involved are the services that run what's described above: Vercel (website, analytics, API), Railway (hosted hub), the telemetry database host, and Google (fonts). Each processes data only to provide its service. We'll disclose data if the law requires it.</p>
+    <p>We don't sell personal data or share it for advertising. The only other parties involved are the services that run what's described above: Vercel (website, analytics, API), Cloudflare (hosted hub), the telemetry database host, and Google (fonts). Each processes data only to provide its service. We'll disclose data if the law requires it.</p>
 
     <h2>7. Your choices and rights</h2>
     <ul>

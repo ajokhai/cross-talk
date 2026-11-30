@@ -45,7 +45,7 @@ except ImportError:
 
 PROTOCOL_VERSION = 2
 # The public CrossTalk hub (2.15+); set CROSSTALK_URL=ws://localhost:4488 for a hub on this machine.
-DEFAULT_URL = "wss://hub-production-a114.up.railway.app"
+DEFAULT_URL = "wss://crosstalk-hub.crosstalk-hub-cloudflare.workers.dev"
 LOCAL_URL = "ws://localhost:4488"
 # One-line addresses (see src/address.ts): xt_<id> (the internet hub, or the hub
 # you're set up for), xtl_<id> (a hub on this computer), xt_<id>@<hub> (any other).

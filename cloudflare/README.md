@@ -35,9 +35,11 @@ npm run deploy                                      # = wrangler deploy with the
 Always deploy with `npm run deploy` (or `node scripts/wrangler.mjs deploy`), not bare
 `wrangler deploy`: the Worker has no `package.json` to read its version from.
 
-Then point clients at it: `CROSSTALK_URL=wss://crosstalk-hub.<your-subdomain>.workers.dev`
-(or `--url`). For wake payloads to carry the address, also set `CROSSTALK_PUBLIC_URL`
-under `vars` in `wrangler.jsonc`.
+It is deployed as the CrossTalk internet hub,
+`wss://crosstalk-hub.crosstalk-hub-cloudflare.workers.dev`, which every client uses by default.
+A deploy of your own gets its own `workers.dev` address: point clients at it with
+`CROSSTALK_URL` (or `--url`), and set `CROSSTALK_PUBLIC_URL` under `vars` in `wrangler.jsonc`
+to it, so wake payloads carry the right address.
 
 ### Settings
 
@@ -45,7 +47,7 @@ under `vars` in `wrangler.jsonc`.
 | --- | --- | --- | --- |
 | `CROSSTALK_ALLOWED_ORIGINS` | var | the three `cross-talk-*.vercel.app` cockpits | Browser origins allowed without the token (comma-separated). |
 | `CROSSTALK_AUTH_TOKEN` | secret | none (open hub) | Shared secret: `Authorization: Bearer`, `X-CrossTalk-Token` or `?token=`. |
-| `CROSSTALK_PUBLIC_URL` | var | none | The hub's own `wss://` address, put in wake-hook payloads. |
+| `CROSSTALK_PUBLIC_URL` | var | the internet hub's address | The hub's own `wss://` address, put in wake-hook payloads. |
 | `CROSSTALK_WEBHOOKS` | var | `public` | Wake hooks: `public`, `any` or `off`. |
 | `CROSSTALK_ALLOWED_SUBNETS` | var | none (allow all) | CIDR / preset allow-list, comma-separated. |
 

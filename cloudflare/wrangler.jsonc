@@ -16,9 +16,10 @@
   ],
   "vars": {
     // Browser origins allowed without the token: the hosted cockpits.
-    "CROSSTALK_ALLOWED_ORIGINS": "https://cross-talk-roan.vercel.app,https://cross-talk-ai.vercel.app,https://cross-talk-sandy.vercel.app"
-    // Optional: "CROSSTALK_PUBLIC_URL": "wss://crosstalk-hub.<your-subdomain>.workers.dev" (put in wake payloads),
-    // "CROSSTALK_WEBHOOKS": "public" | "any" | "off", "CROSSTALK_ALLOWED_SUBNETS": "10.0.0.0/8,...".
+    "CROSSTALK_ALLOWED_ORIGINS": "https://cross-talk-roan.vercel.app,https://cross-talk-ai.vercel.app,https://cross-talk-sandy.vercel.app",
+    // The hub's own address, put in wake payloads.
+    "CROSSTALK_PUBLIC_URL": "wss://crosstalk-hub.crosstalk-hub-cloudflare.workers.dev"
+    // Optional: "CROSSTALK_WEBHOOKS": "public" | "any" | "off", "CROSSTALK_ALLOWED_SUBNETS": "10.0.0.0/8,...".
     // CROSSTALK_AUTH_TOKEN is a secret: `npx wrangler secret put CROSSTALK_AUTH_TOKEN`.
   },
   "observability": { "enabled": true }

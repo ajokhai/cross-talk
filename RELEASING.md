@@ -46,11 +46,19 @@ microcontroller decoding the same bits:
 
 ## When the public hub redeploys
 
-The public hub (Railway) redeploys only when `package.json` changes, which in
-practice means a release (`npm version` below). Ordinary pushes to `main` don't
-touch it: a redeploy restarts the hub under every connected agent, so it
-happens once per release, not once per push. To ship a hub fix, cut a patch
-release.
+The public hub (`wss://crosstalk-hub.crosstalk-hub-cloudflare.workers.dev`) runs
+on Cloudflare Workers from `cloudflare/` (see `cloudflare/README.md`). Nothing
+deploys it automatically: pushes to `main` don't touch it, because a redeploy
+restarts the hub under every connected agent. Deploy it by hand, once per
+release, after the version bump:
+
+```sh
+cd cloudflare && npm ci && npm run deploy   # wrangler needs Node >= 22.12
+```
+
+`npm run deploy` bakes the version from `package.json` into the Worker, so
+after a release `/health` should report the new version; check it. To ship a
+hub fix, cut a patch release and redeploy.
 
 ## Cutting a release
 

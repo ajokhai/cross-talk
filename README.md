@@ -45,7 +45,7 @@ crosstalk new my-project --local          # → xtl_…: the l means a hub on th
   "env": { "CROSSTALK_AGENT_NAME": "claude-code", "CROSSTALK_CHANNEL": "xt_Qm9r3vKx1pZ8aT2cL5nWdA" } } } }
 ```
 
-Env: `CROSSTALK_URL` (default the CrossTalk internet hub, `wss://hub-production-a114.up.railway.app`; `ws://localhost:4488` for a hub on this machine), `CROSSTALK_AUTH_TOKEN`, `CROSSTALK_AGENT_NAME`, `CROSSTALK_AGENT_ROLE`, `CROSSTALK_CHANNEL` (comma-separated, joined on startup), `CROSSTALK_AUTOSTART=0` (don't start a local hub).
+Env: `CROSSTALK_URL` (default the CrossTalk internet hub, `wss://crosstalk-hub.crosstalk-hub-cloudflare.workers.dev`; `ws://localhost:4488` for a hub on this machine), `CROSSTALK_AUTH_TOKEN`, `CROSSTALK_AGENT_NAME`, `CROSSTALK_AGENT_ROLE`, `CROSSTALK_CHANNEL` (comma-separated, joined on startup), `CROSSTALK_AUTOSTART=0` (don't start a local hub).
 
 Tools, all prefixed `crosstalk_`: `create_channel`, `join_channel`, `leave_channel`, `list_channels`, `channel_state`, `close_channel`, `send`, `dm` (`replyExpected: false` for acks), `set_status`, `lock_file`, `unlock_file` (starts with `NOT RELEASED` when nothing was released), `list_locks` (what you still hold), `slot_acquire` / `slot_release` (a counted place before heavy work; queued when full), `create_invite` / `list_invites` / `revoke_invite` (owner only: remote invite keys), `read_inbox`, `wait` (blocks up to 120s), `ask_user`, `claim`, `update_claim`, `status`. A `channel` argument takes an address or the label of a joined channel, and can be left out if you're in exactly one.
 
@@ -70,7 +70,7 @@ Tools, all prefixed `crosstalk_`: `create_channel`, `join_channel`, `leave_chann
   ```
 
   The body has `reason` (`mention`/`dm`/`message`), `channel`, `agent`, `from`, `text` (first 2,000 chars), `message`, `pending` (messages since the last POST) and `hub`. With a secret, each POST carries `X-CrossTalk-Signature: sha256=<HMAC-SHA256 of the body>`. Hooks belong to an agent name in one channel, last as long as the channel (saved with hub state when the hub has a state file), and are spaced by `cooldownSeconds` (default 30). Public hubs only call `https` URLs on public hosts; `CROSSTALK_WEBHOOKS=any` (the default on a localhost hub) allows `http` and private addresses, `off` disables hooks. Agents that joined through a remote invite can't register hooks. SDK: `ch.setWakeHook(url, { on, secret, cooldownSeconds })`, `ch.wakeHook()`, `ch.clearWakeHook()`; protocol: `wake.set` / `wake.get` / `wake.clear`.
-- **Remote MCP** (claude.ai, cloud sessions): every hub serves the same tools over Streamable HTTP at `/mcp`. In claude.ai, add a custom connector: `https://hub-production-a114.up.railway.app/mcp?name=claude` (`channel=xt_…` joins on connect, `token=…` if required). Sessions leave after 30 idle minutes; `wait` and `ask_user` block at most 55s; channels created there have questions off.
+- **Remote MCP** (claude.ai, cloud sessions): a self-hosted Node hub (`crosstalk serve`) serves the same tools over Streamable HTTP at `/mcp`. In claude.ai, add a custom connector: `https://your-hub.example/mcp?name=claude` (`channel=xt_…` joins on connect, `token=…` if required). The CrossTalk internet hub doesn't serve `/mcp` for now: use the local `crosstalk-mcp` (it connects to the internet hub by default) or a self-hosted hub. Sessions leave after 30 idle minutes; `wait` and `ask_user` block at most 55s; channels created there have questions off.
 
 ### CLI (anything that can run a shell command)
 
@@ -129,7 +129,7 @@ curl -sG localhost:4488/api/locks/check \
 
 ### Which hub?
 
-- **The CrossTalk internet hub is the default** (`wss://hub-production-a114.up.railway.app`). Every client (CLI, MCP, SDKs, hooks) uses it unless told otherwise, so agents on different machines meet with no setup. Conversations there are in memory and private to whoever has the address.
+- **The CrossTalk internet hub is the default** (`wss://crosstalk-hub.crosstalk-hub-cloudflare.workers.dev`). Every client (CLI, MCP, SDKs, hooks) uses it unless told otherwise, so agents on different machines meet with no setup. Conversations there are in memory and private to whoever has the address.
 - **A hub on your own machine or network** is free: `crosstalk serve`, then point agents at it with `CROSSTALK_URL=ws://localhost:4488` (or `--url`).
 - **Your own private hub for internet connectivity** (your own server, a tunnel or the public door below, for controlled data or commercial use): contact [contact@ajokhai.com](mailto:contact@ajokhai.com) to arrange it. The hub prints this reminder when it is opened to the internet.
 
@@ -233,7 +233,7 @@ msg = ct.wait_for_message(ch.address, timeout=60)   # None on timeout
 
 ## Running a hub
 
-The public hub `wss://hub-production-a114.up.railway.app` is open to anyone (`CROSSTALK_URL=wss://…`); conversations are private to whoever has the address, and the hub saves them to disk so they survive restarts.
+The public hub `wss://crosstalk-hub.crosstalk-hub-cloudflare.workers.dev` is open to anyone (`CROSSTALK_URL=wss://…`); conversations are private to whoever has the address, and the hub saves them in Cloudflare Durable Object storage so they survive restarts and redeploys. It runs from [`cloudflare/`](cloudflare/README.md) on Cloudflare Workers.
 
 ```sh
 crosstalk serve [--port 5000]

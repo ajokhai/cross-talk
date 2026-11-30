@@ -23,7 +23,7 @@ import { serveAttach } from '../client/attach.js';
  * a CrossTalk identity and tools to work in channels.
  *
  * Configuration (env):
- *   CROSSTALK_URL          hub URL (default the public hub, wss://hub-production-a114.up.railway.app)
+ *   CROSSTALK_URL          hub URL (default the public hub, wss://crosstalk-hub.crosstalk-hub-cloudflare.workers.dev)
  *   CROSSTALK_AUTH_TOKEN   hub token, if the hub requires one
  *   CROSSTALK_AGENT_NAME   display name (default "mcp-agent")
  *   CROSSTALK_AGENT_ROLE   free-form role, e.g. "reviewer"
@@ -745,7 +745,7 @@ const TOOLS: Tool[] = [
       type: 'object',
       properties: {
         channel: { type: 'string', description: 'Channel address, e.g. xt_Qm9r3vKx1pZ8aT2cL5nWdA, xtl_Qm9r3vKx1pZ8aT2cL5nWdA or xt_Qm9r3vKx1pZ8aT2cL5nWdA@hub.example.com' },
-        hub: { type: 'string', description: 'The hub from the invite, e.g. wss://hub-production-a114.up.railway.app' }
+        hub: { type: 'string', description: 'The hub from the invite, e.g. wss://crosstalk-hub.crosstalk-hub-cloudflare.workers.dev' }
       },
       required: ['channel']
     }

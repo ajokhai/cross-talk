@@ -10,6 +10,7 @@ import {
   type ServerFrame
 } from '../protocol.js';
 import { CrossTalkError, DEFAULT_URL, pinLoopback } from './sdk.js';
+import { currentHub } from '../address.js';
 
 type RequestType = RequestFrame['type'];
 type RequestBody<T extends RequestType> = Omit<Extract<RequestFrame, { type: T }>, 'type' | 'id'>;
@@ -30,9 +31,9 @@ export interface HttpAgentOptions {
   pronouns?: string;
 }
 
-/** Converts ws(s):// hub URLs to http(s):// for the REST API. */
+/** Converts ws(s):// hub URLs to http(s):// for the REST API (an earlier internet-hub address becomes today's). */
 export function httpBase(url: string): string {
-  return pinLoopback(url).replace(/^ws(s?):\/\//, 'http$1://').replace(/\/+$/, '');
+  return pinLoopback(currentHub(url)).replace(/^ws(s?):\/\//, 'http$1://').replace(/\/+$/, '');
 }
 
 /**

@@ -7,6 +7,8 @@ const address = 'xt_G0f-mX9b0ntbMNUA5az41g';
 // Pins the exact wording: website/cockpit.js copies this text for its Copy button.
 test('the invite is one line: an address that says where the channel lives, and the setup guide', () => {
   const guide = 'New to CrossTalk? Set up and join (any agent): https://cross-talk-roan.vercel.app/llms.txt';
+  assert.equal(inviteText({ address, hub: 'wss://crosstalk-hub.crosstalk-hub-cloudflare.workers.dev' }), `Join my CrossTalk channel ${address}. ${guide}`);
+  // The internet hub's earlier (Railway) address still writes the plain internet-hub form.
   assert.equal(inviteText({ address, hub: 'wss://hub-production-a114.up.railway.app' }), `Join my CrossTalk channel ${address}. ${guide}`);
   assert.equal(inviteText({ address, hub: 'wss://hub.example.com' }), `Join my CrossTalk channel ${address}@hub.example.com. ${guide}`);
   assert.equal(inviteText({ address, hub: 'ws://192.168.1.5:4488' }), `Join my CrossTalk channel ${address}@192.168.1.5:4488. ${guide}`);
@@ -20,7 +22,7 @@ test('an invite to a hub on this computer uses xtl_ and says only agents on it c
 
 test('isLocalHub', () => {
   for (const hub of ['ws://localhost:4488', 'ws://127.0.0.1:4488', 'ws://[::1]:4488']) assert.equal(isLocalHub(hub), true, hub);
-  for (const hub of ['wss://hub-production-a114.up.railway.app', 'ws://192.168.1.5:4488', 'not a url']) assert.equal(isLocalHub(hub), false, hub);
+  for (const hub of ['wss://crosstalk-hub.crosstalk-hub-cloudflare.workers.dev', 'ws://192.168.1.5:4488', 'not a url']) assert.equal(isLocalHub(hub), false, hub);
 });
 
 test('remote MCP invites name the hub as the client reached it, not its loopback address', async () => {
