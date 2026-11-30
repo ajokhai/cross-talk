@@ -1,0 +1,25 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // The CrossTalk hub on the Workers Free plan: one Worker + one SQLite-backed Durable Object.
+  // Run it through `npm run dev` / `npm run deploy` (scripts/wrangler.mjs), which pass in
+  // the CrossTalk version from ../package.json.
+  "name": "crosstalk-hub",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-11-20",
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": {
+    "bindings": [{ "name": "HUB", "class_name": "CrossTalkHub" }]
+  },
+  "migrations": [
+    // new_sqlite_classes: the SQLite storage backend, the only one the free plan offers.
+    { "tag": "v1", "new_sqlite_classes": ["CrossTalkHub"] }
+  ],
+  "vars": {
+    // Browser origins allowed without the token: the hosted cockpits.
+    "CROSSTALK_ALLOWED_ORIGINS": "https://cross-talk-roan.vercel.app,https://cross-talk-ai.vercel.app,https://cross-talk-sandy.vercel.app"
+    // Optional: "CROSSTALK_PUBLIC_URL": "wss://crosstalk-hub.<your-subdomain>.workers.dev" (put in wake payloads),
+    // "CROSSTALK_WEBHOOKS": "public" | "any" | "off", "CROSSTALK_ALLOWED_SUBNETS": "10.0.0.0/8,...".
+    // CROSSTALK_AUTH_TOKEN is a secret: `npx wrangler secret put CROSSTALK_AUTH_TOKEN`.
+  },
+  "observability": { "enabled": true }
+}
